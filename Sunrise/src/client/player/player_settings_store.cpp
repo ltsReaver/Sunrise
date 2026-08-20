@@ -7,9 +7,12 @@
 
 #include <Windows.h>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdio>
+#include <cstdlib>
 #include <string_view>
 
 #include "../../core/filesystem/path.h"
@@ -22,6 +25,8 @@ namespace {
 constexpr std::wstring_view kFileSuffix = L"\\player.json";
 /** The document is a few scalars, so one small buffer covers both reading and writing. */
 constexpr std::size_t kFileCapacity = 256;
+/** Longest numeric scalar accepted from the file, including its terminator. */
+constexpr std::size_t kScalarCapacity = 32;
 
 SRWLOCK g_lock{SRWLOCK_INIT};
 Settings g_settings{};
@@ -62,6 +67,38 @@ void boolean_for(std::string_view text, std::string_view key, bool& output) noex
     output = text.substr(begin).starts_with("true");
 }
 
+/** Finds one numeric scalar and parses it as a float. */
+void float_for(std::string_view text, std::string_view key, float& output) noexcept {
+    const std::size_t at = text.find(key);
+    if (at == std::string_view::npos) {
+        return;
+    }
+    const std::size_t colon = text.find(':', at + key.size());
+    if (colon == std::string_view::npos) {
+        return;
+    }
+    std::size_t begin = colon + 1;
+    while (begin < text.size() && (text[begin] == ' ' || text[begin] == '\t')) {
+        ++begin;
+    }
+    std::size_t end = begin;
+    while (end < text.size() && text[end] != ',' && text[end] != '}' && text[end] != '\n'
+           && text[end] != '\r') {
+        ++end;
+    }
+    const std::string_view scalar = text.substr(begin, end - begin);
+    if (scalar.empty() || scalar.size() >= kScalarCapacity) {
+        return;
+    }
+    std::array<char, kScalarCapacity> buffer{};
+    std::copy(scalar.begin(), scalar.end(), buffer.begin());
+    char* parsedEnd = nullptr;
+    const float parsed = std::strtof(buffer.data(), &parsedEnd);
+    if (parsedEnd != buffer.data() && std::isfinite(parsed)) {
+        output = std::clamp(parsed, kMinimumWorldSpeed, kMaximumWorldSpeed);
+    }
+}
+
 /**
  * Layers one document over the defaults. A missing or bad key keeps its default, so a hand-edited
  * file cannot stop the module loading.
@@ -70,6 +107,7 @@ void boolean_for(std::string_view text, std::string_view key, bool& output) noex
  */
 void parse(std::string_view text, Settings& output) noexcept {
     boolean_for(text, "\"infinite_ammo_enabled\"", output.infiniteAmmoEnabled);
+    float_for(text, "\"world_speed\"", output.worldSpeed);
 }
 
 /**
@@ -85,8 +123,10 @@ void parse(std::string_view text, Settings& output) noexcept {
     std::array<char, kFileCapacity> document{};
     const int size = std::snprintf(document.data(),
                                    document.size(),
-                                   "{\n  \"infinite_ammo_enabled\": %s\n}\n",
-                                   settings.infiniteAmmoEnabled ? "true" : "false");
+                                   "{\n  \"infinite_ammo_enabled\": %s,\n"
+                                   "  \"world_speed\": %.3f\n}\n",
+                                   settings.infiniteAmmoEnabled ? "true" : "false",
+                                   static_cast<double>(settings.worldSpeed));
     if (size <= 0) {
         return false;
     }
@@ -167,6 +207,10 @@ Settings get() noexcept {
 
 /** Publishes one configuration and writes it straight to disk. */
 bool publish(const Settings& settings) noexcept {
+    if (!std::isfinite(settings.worldSpeed) || settings.worldSpeed < kMinimumWorldSpeed
+        || settings.worldSpeed > kMaximumWorldSpeed) {
+        return false;
+    }
     AcquireSRWLockExclusive(&g_lock);
     g_settings = settings;
     const bool stored = store(settings);

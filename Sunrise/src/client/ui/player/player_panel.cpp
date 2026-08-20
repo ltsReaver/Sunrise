@@ -9,6 +9,7 @@
 
 #include "../../../core/ui/components/toggle/ui_toggle_component.h"
 #include "../../hooks/inactivity/inactivity_override.h"
+#include "../../hooks/world_speed/world_speed.h"
 #include "../../inactivity/inactivity_settings_store.h"
 #include "../../player/player_settings_store.h"
 
@@ -172,6 +173,26 @@ void draw() noexcept {
                                                                settings.infiniteAmmoEnabled);
     if (changed) {
         (void)client::player::publish(settings);
+    }
+
+    ImGui::Spacing();
+    ImGui::Spacing();
+    ImGui::TextUnformatted("World Speed");
+    ImGui::Separator();
+    ImGui::TextWrapped("Change how quickly game time advances. 1.0x is the normal rate.");
+    ImGui::Spacing();
+
+    float worldSpeed = settings.worldSpeed;
+    ImGui::SetNextItemWidth(240.0F);
+    if (ImGui::SliderFloat("##world_speed",
+                           &worldSpeed,
+                           client::player::kMinimumWorldSpeed,
+                           client::player::kMaximumWorldSpeed,
+                           "%.2fx")) {
+        settings.worldSpeed = worldSpeed;
+        if (client::player::publish(settings)) {
+            (void)hooks::world_speed::apply(settings.worldSpeed);
+        }
     }
 
     ImGui::Spacing();
